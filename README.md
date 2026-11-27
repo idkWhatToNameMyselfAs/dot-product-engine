@@ -38,3 +38,27 @@ Each vector is delivered as P operand pairs per beat over 16/P beats. The output
 | `m_overflow` | out | 1     | Result was saturated                     |
 
 A transfer occurs on a clock edge where both valid and ready are high. Valid never depends combinationally on ready, and data is held stable while valid is high.
+
+## Requirements
+
+Python 3.13 (tested with 3.13.7).
+
+| Library  | Used for                                     | Tested version |
+|----------|----------------------------------------------|----------------|
+| `numpy`  | Bit-accurate reference model (`model/`)      | 2.5.5          |
+| `pytest` | Unit tests for the model                     | 9.2.0          |
+| `cocotb` | RTL testbench, using the model as reference (planned) | —     |
+
+```sh
+python -m venv venv
+venv/Scripts/activate        # Windows; use `source venv/bin/activate` elsewhere
+pip install numpy pytest cocotb
+```
+
+cocotb also needs an HDL simulator on `PATH`, such as Icarus Verilog or Verilator.
+
+Run the model tests with:
+
+```sh
+python -m pytest model/
+```
