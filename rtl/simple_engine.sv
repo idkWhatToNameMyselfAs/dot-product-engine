@@ -1,6 +1,7 @@
 /*
 Simple engine:
     simple, p = 1, 8 bit signed input
+    synchronous reset
 */
 module simple_engine (
 
@@ -71,4 +72,57 @@ module adder_tree #(
         }
     end
     assign out_data = lvl[L][0];
+endmodule
+
+module scale_sat#(
+    parameter int W_ACC = 21,
+    parameter int W_OUT = 16
+)(
+    input logic clk, rst_n, cfg_round, en,
+    input logic signed [W_ACC-1:0] acc,
+    input logic [2:0] cfg_shift, //MAX SHIFT: 21 - 16 = 5
+    output logic signed [W_OUT-1:0] out,
+    output logic overflow
+);
+    localparam int WT = W_ACC + 1;
+
+    localparam logic signed [WT-1:0] S_MAX = (1 << (W_OUT -1)) -1;
+    localparam logic signed [WT-1:0] S_MIN = -(1 << (W_OUT -1));
+
+    logic signed [WT-1:0] rounded, shifted, round_amt;
+    logic signed [W_OUT-1:0] out_d;
+    logic overflow_d;
+    //round_amt adds to rounded number to account for discarded bits
+    always_comb begin
+        round_amt = (|cfg_shift & cfg_round) ? (WT'(1) <<< (cfg_shift - 3'd1)) : 'd0;
+        //shift and round
+        rounded = WT'(acc) + round_amt;
+        shifted = rounded >>> cfg_shift;
+
+        //clamp, compare
+        if(shifted > S_MAX) begin
+            out_d = S_MAX[W_OUT-1:0];
+            overflow_d = 1'b1;
+        end
+        else if (shifted < S_MIN) begin
+            out_d = S_MIN[W_OUT-1:0];
+            overflow_d = 1'b1;
+        end
+        else begin
+            out_d = shifted[W_OUT-1:0];
+            overflow_d = 1'b0;
+        end
+    end
+
+    //output on clock edge
+    always_ff @(posedge clk) begin
+        if(!rst_n) begin
+            out <= '0;
+            overflow <= 'd0;
+        end
+        else if (en) begin
+            out <= out_d;
+            overflow <= overflow_d;
+        end
+    end
 endmodule
