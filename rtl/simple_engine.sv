@@ -12,6 +12,14 @@ typedef logic signed [7:0] s8_vector;
 typedef logic signed [15:0] s16_vector;
 typedef logic signed [20:0] s21_vector;
 
+module control (
+    input logic clk, rst_n,
+    output logic en, first, result_valid,
+    //add in handshakes 
+);
+    
+endmodule
+
 module multiplier(
     //on each clock edge, a*b, assign to prod
     input logic clk, rst_n, en,
@@ -94,6 +102,10 @@ module accumulator #(
             else begin
                 acc_out <= W_ACC'(tree_in) + acc_out;
             end
+        end
+    end
+endmodule
+
 module scale_sat#(
     parameter int W_ACC = 21,
     parameter int W_OUT = 16
