@@ -72,3 +72,27 @@ module adder_tree #(
     end
     assign out_data = lvl[L][0];
 endmodule
+
+//accumultor
+module accumulator #(
+    parameter W_TREE = 16,
+    parameter P = 16,
+    parameter W_ACC = W_TREE + $clog2(16/P)
+) (
+    input logic clk, rst_n, en, first,
+    input logic signed [W_TREE-1:0] tree_in,
+    output logic signed [W_ACC -1 : 0] acc_out 
+);
+    //if first is high, load, otherwise, add
+    always_ff @( posedge clk ) begin
+        if(!rst_n) acc_out <= 'd0;
+        else if(en) begin
+            if(first) begin
+                acc_out <= W_ACC'(tree_in);
+            end
+            else begin
+                acc_out <= W_ACC'(tree_in) + acc_out;
+            end
+        end
+    end
+endmodule
