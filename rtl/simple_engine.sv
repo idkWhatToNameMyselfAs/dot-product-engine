@@ -3,28 +3,26 @@ Simple engine:
     simple, p = 1, 8 bit signed input
     synchronous reset
 */
-module simple_engine (
-
+module control #(
+    parameter P = 16,
+    parameter N = 16
+) (
+    input logic clk, rst_n, s_axis_tvalid, s_axis_tlast, m_axis_tready,
+    output logic en, first, s_axis_tready, m_axis_tvalid, frame_err
+    //master to receive data from prod, slave to cons
+    //tready assert, never wait for tvalid
+    //states: idle, receive, wait for result, send
 );
 endmodule
 
-typedef logic signed [7:0] s8_vector;
-typedef logic signed [15:0] s16_vector;
-typedef logic signed [20:0] s21_vector;
-
-module control (
-    input logic clk, rst_n,
-    output logic en, first, result_valid,
-    //add in handshakes 
-);
-    
-endmodule
-
-module multiplier(
+module multiplier#(
+    parameter WI = 8,
+    parameter WO = 16
+)(
     //on each clock edge, a*b, assign to prod
     input logic clk, rst_n, en,
-    input s8_vector a, b,
-    output s16_vector prod
+    input [WI - 1:0] a, b,
+    output [WO -1:0] prod
     //one cycle to latch a, b in, 1 more cycle to output prod -> 2 cycle latency
     //helps with timing since multiplication is expensive, still need testing, if meets timing for p = 16, can reduce extra flip flop
 );
