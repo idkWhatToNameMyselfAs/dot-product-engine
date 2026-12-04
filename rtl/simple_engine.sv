@@ -5,14 +5,63 @@ Simple engine:
 */
 module control #(
     parameter P = 16,
-    parameter N = 16
+    parameter N = 16,
+    parameter BEAT = N/P,
+    parameter ACC_TAG = 1, //mac cycle + tree cycle -1 = 1
+    parameter DONE_DEPTH = 4 //cycles from accepted beat to output
 ) (
     input logic clk, rst_n, s_axis_tvalid, s_axis_tlast, m_axis_tready,
-    output logic en, first, s_axis_tready, m_axis_tvalid, frame_err
+    output logic en, acc_first, acc_en, res_capture, s_axis_tready, m_axis_tvalid, frame_err
+);
     //master to receive data from prod, slave to cons
     //tready assert, never wait for tvalid
     //states: idle, receive, wait for result, send
-);
+    localparam int WCOUNT = (BEAT > 1) ? $clog2(BEAT) : 1;
+    localparam int RES_TAG = ACC_TAG + 1;
+    localparam int OUT_TAG = DONE_DEPTH - 1; //output tag
+
+    typedef struct packed {
+        logic first;
+        logic valid;
+        logic last;
+    } tag_t;
+    tag_t [DONE_DEPTH-1:0] tag; //array storing tags
+    tag_t tag_in;
+    logic [WCOUNT-1:0] count;
+    logic b_acc, last_count;
+
+    assign acc_en = en & tag[ACC_TAG].valid;
+    assign acc_first = tag[ACC_TAG].first;
+    assign res_capture = en & tag[RES_TAG].valid & tag[RES_TAG].last;
+
+    assign m_axis_tvalid = tag[OUT_TAG].valid & tag[OUT_TAG].last; //only output if valid and finished every bits
+    assign en = !(m_axis_tvalid & !m_axis_tready); //only enable if slave is ready to receive data but not finish calculation
+    assign s_axis_tready = rst_n & en; //low at reset
+    assign b_acc = s_axis_tvalid & s_axis_tready; //ready to receive data
+
+    assign last_count = (count == (BEAT-1));
+    always_ff @( posedge clk  ) begin
+        if(!rst_n) begin
+            count <= 'd0;
+        end 
+        else if(b_acc) count <= (s_axis_tlast | last_count) ? 'd0 : count + 'd1;
+    end
+
+    assign tag_in.valid = b_acc; //only true at input
+    assign tag_in.first = (count=='d0);
+    assign tag_in.last = s_axis_tlast; //slave input last
+    always_ff @( posedge clk  ) begin
+        if(!rst_n) begin
+            tag <= '0; //reset everything to 0
+        end
+        else if (en) tag <= {tag[DONE_DEPTH-2 :0], tag_in}; //shift in new tag, old tag done -> moved to acc/output stage for that beats
+    end
+
+    always_ff @( posedge clk ) begin : blockName
+        if(!rst_n) frame_err <= 1'b0;
+        else if(b_acc & (s_axis_tlast != last_count)) frame_err <= 1'b1; //raise frame error if slave last bit but count is not last
+    end
+
 endmodule
 
 module multiplier#(
@@ -21,12 +70,12 @@ module multiplier#(
 )(
     //on each clock edge, a*b, assign to prod
     input logic clk, rst_n, en,
-    input [WI - 1:0] a, b,
-    output [WO -1:0] prod
+    input logic signed [WI - 1:0] a, b,
+    output logic signed [WO -1:0] prod
     //one cycle to latch a, b in, 1 more cycle to output prod -> 2 cycle latency
     //helps with timing since multiplication is expensive, still need testing, if meets timing for p = 16, can reduce extra flip flop
 );
-    s8_vector a_r, b_r;
+    logic signed [WI-1:0] a_r, b_r;
     always_ff @( posedge clk) begin
         if(!rst_n) begin
             prod <= 'd0;
@@ -36,7 +85,7 @@ module multiplier#(
         else if(en) begin
             a_r <= a;
             b_r <= b;
-            prod <= s16_vector'(a_r * b_r);
+            prod <= WO'(a_r * b_r);
         end
     end
 endmodule
@@ -45,26 +94,26 @@ endmodule
 module adder_tree #(
     parameter int N = 16, //number of inputs
     parameter int WI = 16, //input width
-    parameter bit P = 0, //1 = register every level, can turn on later if not meeting timing
-    localparam int L = $clog2(N), //levels
-    localparam int WO = WI + L //output vector width
+    parameter bit PIPE = 0, //1 = register every level, can turn on later if not meeting timing
+    parameter int L = $clog2(N), //levels
+    parameter int WO = WI + L //output vector width
 
 )(
     input logic clk, rst_n, en,
-    input logic [N*WI-1:0] in_data,
-    output logic [WO-1:0] out_data
+    input logic signed [N*WI-1:0] in_data,
+    output logic signed [WO-1:0] out_data
 );
     //get 2d array from in_data
-    logic signed [WO-1:0] lvl [0:L][0:N-1]
+    logic signed [WO-1:0] lvl [0:L][0:N-1];
     for(genvar i = 0; i < N; i++) begin
-        lvl[0][i] = WO'($signed(in_data[i*WI+:WI]));
+        assign lvl[0][i] = WO'($signed(in_data[i*WI+:WI]));
     end
-
     for(genvar k= 0; k < L; k++) begin
-        for(genvar i = 0; i < (N >> (k+1)); i++){ //half N each run
-            logic signed [WO-1:0] s = lvl[k][2*i] + level[k][2*i+1];
+        for(genvar i = 0; i < (N >> (k+1)); i++) begin //half N each run
+            logic signed [WO-1:0] s;
+            assign s = lvl[k][2*i] + lvl[k][2*i+1];
             //if P, create a FF for every level, delay of log2n cycles for sum output
-            if(P) begin
+            if(PIPE) begin
                 logic signed [WO-1:0] q;
                 always_ff @( posedge clk ) begin
                     if(!rst_n) q <= '0;
@@ -75,7 +124,7 @@ module adder_tree #(
             else begin
                 assign lvl[k+1][i] = s;
             end
-        }
+        end
     end
     assign out_data = lvl[L][0];
 endmodule
@@ -84,7 +133,7 @@ endmodule
 module accumulator #(
     parameter W_TREE = 16,
     parameter P = 16,
-    parameter W_ACC = W_TREE + $clog2(16/P)
+    parameter W_ACC = W_TREE + $clog2(16/P) + 1
 ) (
     input logic clk, rst_n, en, first,
     input logic signed [W_TREE-1:0] tree_in,
